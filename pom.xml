@@ -96,19 +96,13 @@
                         <configuration>
                             <target>
 
-                                <mkdir dir="${basedir}/../../miniJVM/binary/win_x64/apps/"/>
-                                <copy todir="${basedir}/../../miniJVM/binary/win_x64/apps/" overwrite="true">
+                                <mkdir dir="${basedir}/../../miniJVM/binary/apps/"/>
+                                <copy todir="${basedir}/../../miniJVM/binary/apps/" overwrite="true">
                                     <fileset dir="${project.build.directory}" erroronmissingdir="false">
                                         <include name="${project.artifactId}.jar"/>
                                     </fileset>
                                 </copy>
-
-                                <!--                                <mkdir dir="/Library/WebServer/Documents"/>-->
-                                <!--                                <copy todir="/Library/WebServer/Documents" overwrite="true">-->
-                                <!--                                    <fileset dir="${project.build.directory}" erroronmissingdir="false">-->
-                                <!--                                        <include name="${project.artifactId}.jar"/>-->
-                                <!--                                    </fileset>-->
-                                <!--                                </copy>-->
+                                
                             </target>
                         </configuration>
                     </execution>

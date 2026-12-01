@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 public class EmuForm extends GForm implements GChildrenListener {
+    private static final String DIRECTION_BUTTONS_KEY = "controls.directionButtons";
     J2meEmu app;
     final static float LCD_W = 240f, LCD_H = 320f;
     String[] NUM_TAG = {
@@ -37,7 +38,7 @@ public class EmuForm extends GForm implements GChildrenListener {
     public EmuForm(J2meEmu app) {
         super(app);
         this.app = app;
-
+        directionButtons = "true".equals(app.getProperty(DIRECTION_BUTTONS_KEY, "false"));
     }
 
     private EmuControls controls;
@@ -60,6 +61,7 @@ public class EmuForm extends GForm implements GChildrenListener {
 
     void toggleDirectionMode() {
         directionButtons = !directionButtons;
+        app.setProperty(DIRECTION_BUTTONS_KEY, Boolean.toString(directionButtons));
         addButtons();
     }
 
@@ -244,7 +246,7 @@ public class EmuForm extends GForm implements GChildrenListener {
         }
         for (int i = gForm.getElements().size() - 1; i >= 0; i--) {
             GObject gobj = gForm.getElements().get(i);
-            if (gobj instanceof GFrame) {
+            if (gobj instanceof GFrame && gobj.isVisible()) {
                 GFrame curFrame = (GFrame) gobj;
                 if ("J2ME_INPUT_FRAME".equals(curFrame.getName())) {
                     return null;

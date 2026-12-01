@@ -73,7 +73,8 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
 
     void openBrowser() {
         if (browserFrame != null && browserFrame.getParent() != null) {
-            GToolkit.showFrame(browserFrame);
+            GToolkit.showFrame(browserFrame, browserFrame.getLocationLeft(), browserFrame.getLocationTop());
+            gform.flushNow();
             return;
         }
         MdConfig config = MdConfig.fromApplication(this);
@@ -102,11 +103,30 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
             }
         }
         browserFrame = MdBrowser.createFrame(this, config);
-        browserFrame.setBgColor(226, 235, 244, 255);
+        // MdBrowserFrame.close() 会销毁浏览器；使用隐藏按钮保留当前页面和下载。
+        browserFrame.setClosable(false);
+        GButton hideBrowser = new GButton(gform, "✖", browserFrame.getW() - 35, 2, 30, 26) {
+            @Override
+            public boolean paint(long vg) {
+                setLocation(browserFrame.getW() - getW() - 5, 2);
+                return super.paint(vg);
+            }
+        };
+        hideBrowser.setActionListener(gobj -> {
+            browserFrame.setVisible(false);
+            gform.resetVirtualInput();
+            gform.setCurrent(null);
+            for (int i = gform.getElements().size() - 1; i >= 0; i--) {
+                GObject child = gform.getElements().get(i);
+                if (child instanceof GFrame && child.isVisible()) {
+                    gform.setCurrent(child);
+                    break;
+                }
+            }
+            gform.flushNow();
+        });
+        browserFrame.getTitlePanel().add(hideBrowser);
         browser = MdBrowser.getBrowser(browserFrame);
-        browser.getWebView().setBgColor(244, 248, 252, 255);
-        GObject statusBar = GToolkit.getComponent(browserFrame, "MD_STATUS_BAR");
-        if (statusBar != null) statusBar.setBgColor(226, 235, 244, 255);
         browser.setListener(new MdBrowserListener() {
             @Override
             public void onDownloadCompleted(MdBrowser browser, DownloadTask task) {
