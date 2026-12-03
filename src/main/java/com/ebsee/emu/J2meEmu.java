@@ -36,6 +36,7 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
     XuiLoader xuiLoader;
     private MdBrowser browser;
     private GFrame browserFrame;
+    private float browserScreenWidth, browserScreenHeight;
     private static final String BROWSER_HOME = "https://p.ysbit.cn/static/webj2me.html";
     static String[] midlets = {"pipes-game.jar"};
 
@@ -62,9 +63,10 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
                 gform.removeAllButtons();
                 gform.addButtons();
                 GObject frame = gform.getCurFrame();
-                if (frame != null) {
+                if (frame != null && frame != browserFrame) {
                     frame.setLocation((gform.getW() - frame.getW()) * .5f, 30);
                 }
+                resizeBrowser(gform.getW(), gform.getH());
             }
         });
         gform.addChildrenListener(gform);
@@ -73,6 +75,7 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
 
     void openBrowser() {
         if (browserFrame != null && browserFrame.getParent() != null) {
+            resizeBrowser(gform.getW(), gform.getH());
             GToolkit.showFrame(browserFrame, browserFrame.getLocationLeft(), browserFrame.getLocationTop());
             gform.flushNow();
             return;
@@ -102,7 +105,10 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
                 System.err.println("Unable to read bundled Reader key configuration.");
             }
         }
-        browserFrame = MdBrowser.createFrame(this, config);
+        float browserSize = Math.min(gform.getW(), gform.getH()) * .90f;
+        browserFrame = MdBrowser.createFrame(this, config, browserSize, browserSize);
+        browserScreenWidth = gform.getW();
+        browserScreenHeight = gform.getH();
         // MdBrowserFrame.close() 会销毁浏览器；使用隐藏按钮保留当前页面和下载。
         browserFrame.setClosable(false);
         GButton hideBrowser = new GButton(gform, "✖", browserFrame.getW() - 35, 2, 30, 26) {
@@ -144,6 +150,22 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
         });
         GToolkit.showFrame(browserFrame);
         browser.open(BROWSER_HOME);
+    }
+
+    private void resizeBrowser(float screenWidth, float screenHeight) {
+        if (browserFrame == null || screenWidth <= 0 || screenHeight <= 0) return;
+        // 窗口为屏幕短边 90% 的正方形；setSize 会重新布局现有页面。
+        float width = Math.min(screenWidth, screenHeight) * .90f;
+        float height = width;
+        if (browserScreenWidth == screenWidth && browserScreenHeight == screenHeight
+                && browserFrame.getW() == width && browserFrame.getH() == height) return;
+        browserScreenWidth = screenWidth;
+        browserScreenHeight = screenHeight;
+        if (browserFrame.getW() != width || browserFrame.getH() != height) {
+            browserFrame.setSize(width, height);
+        }
+        browserFrame.setLocation((screenWidth - width) * .5f, (screenHeight - height) * .5f);
+        gform.flushNow();
     }
 
     void copyFiles() {
