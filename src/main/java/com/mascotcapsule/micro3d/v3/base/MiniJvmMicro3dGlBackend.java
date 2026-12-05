@@ -204,6 +204,14 @@ public final class MiniJvmMicro3dGlBackend implements Micro3dBackend {
             // here would leave Graphics3D permanently "Target already bound" and the
             // app would spam the same failure every frame. Fall back gracefully.
             t.printStackTrace();
+            // miniJVM's printStackTrace() does not include nested causes.
+            Throwable cause = t.getCause();
+            for (int depth = 0; cause != null && cause != t && depth < 8; depth++) {
+                System.err.println("micro3d GL render cause:");
+                cause.printStackTrace();
+                t = cause;
+                cause = cause.getCause();
+            }
         }
     }
 

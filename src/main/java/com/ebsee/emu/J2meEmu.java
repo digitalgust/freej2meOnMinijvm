@@ -1,9 +1,11 @@
 package com.ebsee.emu;
 
 import org.mini.apploader.GApplication;
+import org.mini.apploader.AppLoader;
 import org.mini.glfm.Glfm;
 import org.mini.gui.*;
 import org.mini.gui.callback.GCallBack;
+import org.mini.gui.callback.GDesktop;
 import org.mini.gui.event.GSizeChangeListener;
 import org.mini.layout.XContainer;
 import org.mini.layout.XEventHandler;
@@ -18,6 +20,7 @@ import org.minijvm.md2xmlui.MdConfig;
 import org.minijvm.md2xmlui.browser.MdBrowser;
 import org.minijvm.md2xmlui.browser.MdBrowserListener;
 import org.minijvm.md2xmlui.browser.DownloadTask;
+import org.minijvm.md2xmlui.browser.DownloadManager;
 import javax.sound.midi.MidiSystem;
 
 import java.io.File;
@@ -27,6 +30,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Properties;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 public class J2meEmu extends GApplication implements XuiAppHolder {
 
@@ -36,6 +43,7 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
     XuiLoader xuiLoader;
     private MdBrowser browser;
     private GFrame browserFrame;
+    private GFrame sharedMidletsFrame;
     private float browserScreenWidth, browserScreenHeight;
     private static final String BROWSER_HOME = "https://p.ysbit.cn/static/webj2me.html";
     static String[] midlets = {"pipes-game.jar"};
@@ -50,9 +58,22 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
 
     @Override
     public void onInit() {
+        regString("Import shared MIDlets", new String[]{"Import shared MIDlets", "导入共享游戏", "匯入共享遊戲"});
+        regString("Import", new String[]{"Import", "导入", "匯入"});
+        regString("Imported: ", new String[]{"Imported: ", "已导入：", "已匯入："});
+        regString("Import failed: ", new String[]{"Import failed: ", "导入失败：", "匯入失敗："});
+        regString("Shared MIDlet is no longer available: ", new String[]{"Shared MIDlet is no longer available: ", "共享文件已不可用：", "共享檔案已不可用："});
+        regString("Delete failed: ", new String[]{"Delete failed: ", "删除失败：", "刪除失敗："});
+        regString("Delete shared file?", new String[]{"Delete shared file?", "删除共享文件？", "刪除共享檔案？"});
         Glfm.glfmSetSupportedInterfaceOrientation(GCallBack.getInstance().getDisplay(), Glfm.GLFMInterfaceOrientationPortrait);
         Glfm.glfmSetDisplayChrome(GCallBack.getInstance().getDisplay(), Glfm.GLFMUserInterfaceChromeFullscreen);
         gform = new EmuForm(this);
+        gform.setActiveListener(focused -> {
+            if (focused) {
+                GDesktop.addCmd(() -> showSharedMidlets());
+                GForm.flush();
+            }
+        });
         gform.addButtons();
         checkMidletHome();//检测midlet home目录在不在，不在就创建一个
         copyFiles();
@@ -71,6 +92,8 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
         });
         gform.addChildrenListener(gform);
         openBrowser();
+        GDesktop.addCmd(() -> showSharedMidlets());
+        GForm.flush();
     }
 
     void openBrowser() {
@@ -241,6 +264,91 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
         }
     }
 
+    static boolean isSharedMidlet(File file) {
+        if (!file.isFile() || !file.getName().toLowerCase().endsWith(".jar")) return false;
+        try (ZipFile zip = new ZipFile(file)) {
+            ZipEntry manifest = zip.getEntry("META-INF/MANIFEST.MF");
+            if (manifest == null) return false;
+            byte[] data = J2meScriptLib.readEntry(zip, manifest);
+            if (data == null) return false;
+            Map<String, String> attrs = J2meScriptLib.parseManifestAttrs(new String(data, "UTF-8"));
+            String midlet = attrs.get("MIDlet-1");
+            if (midlet == null) return false;
+            String[] parts = midlet.split(",");
+            if (parts.length < 3 || parts[2].trim().length() == 0) return false;
+            return zip.getEntry(parts[2].trim().replace('.', '/') + ".class") != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static File importSharedMidlet(File source, File directory) throws IOException {
+        File target = DownloadManager.uniqueFile(directory, source.getName());
+        boolean created = false;
+        try {
+            if (!target.createNewFile()) throw new IOException("File already exists: " + target);
+            created = true;
+            try (InputStream in = new FileInputStream(source); FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[8192];
+                int n;
+                while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            }
+            return target;
+        } catch (IOException e) {
+            if (created) target.delete();
+            throw e;
+        }
+    }
+
+    private void showSharedMidlets() {
+        if (gform == null || (sharedMidletsFrame != null && sharedMidletsFrame.getParent() != null)) return;
+        File[] files = new File(AppLoader.getShareDirPath()).listFiles();
+        if (files == null) return;
+        ArrayList<File> midlets = new ArrayList<File>();
+        for (File file : files) if (isSharedMidlet(file)) midlets.add(file);
+        if (midlets.isEmpty()) return;
+        float width = GCallBack.getInstance().getDeviceWidth() * .8f;
+        float height = GCallBack.getInstance().getDeviceHeight() * .6f;
+        final GFrame frame = new GFrame(gform, getString("Import shared MIDlets"), 0, 0, width, height);
+        sharedMidletsFrame = frame;
+        for (int i = 0; i < midlets.size(); i++) {
+            final File source = midlets.get(i);
+            float y = i * 50f;
+            GLabel label = new GLabel(gform, source.getName(), 8, y + 8, width - 150, 36);
+            frame.add(label);
+            GButton importButton = new GButton(gform, getString("Import"), width - 140, y + 7, 65, 35);
+            importButton.setActionListener(button -> {
+                if (!isSharedMidlet(source)) {
+                    GForm.addMessage(getString("Shared MIDlet is no longer available: ") + source.getName());
+                    return;
+                }
+                try {
+                    File target = importSharedMidlet(source, new File(getMidlletHome()));
+                    refreshAppSelect();
+                    GForm.addMessage(getString("Imported: ") + target.getName());
+                } catch (IOException e) {
+                    GForm.addMessage(getString("Import failed: ") + source.getName());
+                    e.printStackTrace();
+                }
+            });
+            frame.add(importButton);
+            GButton delete = new GButton(gform, getString("Delete"), width - 70, y + 7, 60, 35);
+            delete.setActionListener(button -> {
+                GFrame confirm = GToolkit.getConfirmFrame(gform, getString("Import shared MIDlets"), getString("Delete shared file?") + " " + source.getName(),
+                        getString("Delete"), obj -> {
+                            obj.getFrame().close();
+                            if (!source.delete()) GForm.addMessage(getString("Delete failed: ") + source.getName());
+                            frame.close();
+                            sharedMidletsFrame = null;
+                            showSharedMidlets();
+                        }, getString("Cancel"), null);
+                GToolkit.showFrame(confirm);
+            });
+            frame.add(delete);
+        }
+        GToolkit.showFrame(frame);
+    }
+
     public void openFileChooser() {
 
         GFrame chooser = GToolkit.getFileChooser(gform, "J2ME JAR SELECT", getMidlletHome(),
@@ -271,6 +379,12 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
         MidiSystem.shutdownAll();
         if (browser != null) browser.close();
         if (gform != null) gform.resetVirtualInput();
+    }
+
+    @Override
+    public void onResume() {
+        GDesktop.addCmd(() -> showSharedMidlets());
+        GForm.flush();
     }
 
     @Override
