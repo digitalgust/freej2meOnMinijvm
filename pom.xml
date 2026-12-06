@@ -142,6 +142,11 @@
                                         <include name="${project.artifactId}.jar"/>
                                     </fileset>
                                 </copy>
+                                <copy todir="${basedir}/../../miniJVM/mobile/assets/resfiles/" overwrite="true">
+                                    <fileset dir="${project.build.directory}" erroronmissingdir="false">
+                                        <include name="${project.artifactId}.jar"/>
+                                    </fileset>
+                                </copy>
                                 
                             </target>
                         </configuration>

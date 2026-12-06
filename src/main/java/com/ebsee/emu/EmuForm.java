@@ -59,6 +59,12 @@ public class EmuForm extends GForm implements GChildrenListener {
         add(0, controls);
     }
 
+    float appSelectTop(float frameHeight) {
+        float keypadTop = controls != null ? controls.getKeypadTop()
+                : new ControlLayout(getW(), getH(), 0, 0).top;
+        return Math.max(0, (keypadTop - frameHeight) * .5f);
+    }
+
     void toggleDirectionMode() {
         directionButtons = !directionButtons;
         app.setProperty(DIRECTION_BUTTONS_KEY, Boolean.toString(directionButtons));

@@ -1,5 +1,6 @@
 package com.ebsee.emu;
 
+import org.mini.apploader.AppLoader;
 import org.mini.glfm.Glfm;
 import org.mini.gui.*;
 import org.mini.gui.callback.GCallBack;
@@ -13,6 +14,7 @@ import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import static org.mini.nanovg.Nanovg.*;
 
 /** Touch ownership is independent of xgui's single current/focused component. */
 class EmuControls extends GPanel {
@@ -21,6 +23,9 @@ class EmuControls extends GPanel {
     private final Map<Integer, Widget> captures = new HashMap<>();
     private final Map<Integer, HeldKey> heldKeys = new HashMap<>();
     private final DirectionStick joystick;
+    private final ControlSkin controlSkin;
+    private final KeyButton exitButton;
+    private final float keypadTop;
     private int directionMask;
     private static final int RIGHT = 1, UP = 2, LEFT = 4, DOWN = 8;
     private static final int[] DIRECTION_BITS = {RIGHT, UP, LEFT, DOWN};
@@ -40,6 +45,7 @@ class EmuControls extends GPanel {
     EmuControls(EmuForm form, boolean directionButtons) {
         super(form, 0, 0, form.getW(), form.getH());
         emuForm = form;
+        controlSkin = ControlSkin.selected(form.app);
         setName("J2ME_CONTROLS");
         widgets = new WidgetContainer(null, 0, 0, getW(), getH()) {
             @Override
@@ -58,16 +64,27 @@ class EmuControls extends GPanel {
         float ratio = GCallBack.getInstance().getDeviceRatio();
         float leftSpace = (float) inset[3] / ratio;
         float rightSpace = (float) inset[1] / ratio;
-        addAction("", "\uE741", leftSpace, 30, 40, 25, () -> emuForm.app.closeApp());
-        addAction("", "\uD83D\uDCC1", leftSpace, 60, 40, 25, () -> {
+        ControlLayout layout = new ControlLayout(getW(), getH(), leftSpace, rightSpace);
+        float top = layout.top;
+        keypadTop = top;
+        float leftToolbarY = layout.toolbarY;
+        exitButton = addAction("", "\uE741", leftSpace, leftToolbarY, 40, 25, () -> {
+            if (AppLoader.isShowHome()) emuForm.app.closeApp();
+        });
+        refreshExitAvailability();
+        addAction("", "\uD83D\uDCC1", leftSpace, leftToolbarY + 30, 40, 25, () -> {
             resetInput();
             emuForm.app.openFileChooser();
         });
-        addAction("", "\uE776", leftSpace, 90, 40, 25, () -> {
+        addAction("", "\uE776", leftSpace, leftToolbarY + 60, 40, 25, () -> {
             resetInput();
             emuForm.app.openBrowser();
         });
-        float toolbarX = getW() - 40 - rightSpace;
+        addAction("", "👤", leftSpace, leftToolbarY + 90, 40, 25, () -> {
+            resetInput();
+            emuForm.app.openUserPage();
+        });
+        float toolbarX = layout.toolbarX;
         addAction("", "\uE717", toolbarX, 30, 40, 25, () -> {
             resetInput();
             long display = GCallBack.getInstance().getDisplay();
@@ -83,30 +100,29 @@ class EmuControls extends GPanel {
         float modeButtonH = 25;
         addAction(directionButtons ? "⦿" : "✚", null, toolbarX, modeButtonY, 40, modeButtonH,
                 form::toggleDirectionMode);
+        addAction("", "\uD83D\uDCDF", toolbarX, 120, 40, 25, () -> {
+            resetInput();
+            emuForm.app.openSkinSettings();
+        });
 
-        float leftPos = (getW() > getH() ? 10 : 2) + leftSpace;
-        float top = getH() - 240;
-        addKey("", "⚏", leftPos, top, 48, 35,
+        float leftPos = layout.left;
+        float upperKeyW = layout.directionSize / 3;
+        addKey("", "⚏", leftPos, top, upperKeyW, layout.buttonH,
                 KeyEvent.VK_Q, 'q', KeyEvent.KEY_LOCATION_UNKNOWN, false);
-        addKey("", "⇆", leftPos + 96, top, 48, 35,
+        addKey("", "⇆", leftPos + upperKeyW * 2, top, upperKeyW, layout.buttonH,
                 KeyEvent.VK_W, KeyEvent.CHAR_UNDEFINED, KeyEvent.KEY_LOCATION_UNKNOWN, false);
 
-        float buttonW = 240 * .24f;
-        float buttonH = 35;
-        float spacingX = getW() > getH() ? 6 : 2;
-        float keypadRight = getW() - rightSpace;
-        if (getW() > getH() && top < modeButtonY + modeButtonH) {
-            // Leave room for the toolbar in short landscape windows.
-            keypadRight = toolbarX;
-        }
-        float numberX = keypadRight - (buttonW + spacingX) * 3;
-        float directionAreaSize = 144;
-        float leftSoftX = Math.min(leftPos + directionAreaSize + spacingX, numberX - buttonW - spacingX);
-        float directionY = top + 48;
+        float buttonW = layout.buttonW;
+        float buttonH = layout.buttonH;
+        float spacingX = layout.spacingX;
+        float numberX = layout.numberX;
+        float directionAreaSize = layout.directionSize;
+        float leftSoftX = layout.leftSoftX;
+        float directionY = top + 48 * layout.scale;
         if (directionButtons) {
             joystick = null;
             // Fit the lower direction key next to the soft key on narrow screens.
-            float size = Math.min(48, Math.max(32, (leftSoftX - leftPos) / 2));
+            float size = directionAreaSize / 3;
             addDirectionKey("\uE4AF", leftPos + size, directionY, size, KeyEvent.VK_UP);
             addDirectionKey("\uE4AD", leftPos, directionY + size, size, KeyEvent.VK_LEFT);
             addDirectionKey("\uE4AE", leftPos + size * 2, directionY + size, size, KeyEvent.VK_RIGHT);
@@ -119,10 +135,10 @@ class EmuControls extends GPanel {
 
         for (int i = 0; i < form.NUM_TAG.length; i++) {
             addKey(form.NUM_TAG[i], null, numberX + (i % 3) * (buttonW + spacingX),
-                    top + (i / 3) * 41, buttonW, 35, form.NUM_KEYCODE[i], form.NUM_CHAR[i],
+                    top + (i / 3) * layout.rowStep, buttonW, buttonH, form.NUM_KEYCODE[i], form.NUM_CHAR[i],
                     KeyEvent.KEY_LOCATION_NUMPAD, true);
         }
-        float actionY = top + 4 * 41;
+        float actionY = layout.actionY;
         addKey("", "⚏", leftSoftX, actionY, buttonW, buttonH,
                 KeyEvent.VK_Q, 'q', KeyEvent.KEY_LOCATION_UNKNOWN, false);
         addKey("", "⇆", numberX, actionY, buttonW, buttonH,
@@ -132,15 +148,26 @@ class EmuControls extends GPanel {
                 KeyEvent.KEY_LOCATION_UNKNOWN, false);
     }
 
+    float getKeypadTop() {
+        return keypadTop;
+    }
+
     private void addDirectionKey(String icon, float x, float y, float size, int code) {
         addKey("", icon, x, y, size, size, code,
                 KeyEvent.CHAR_UNDEFINED, KeyEvent.KEY_LOCATION_UNKNOWN, false);
     }
 
-    private void addAction(String label, String icon, float x, float y, float w, float h, Runnable action) {
+    private KeyButton addAction(String label, String icon, float x, float y, float w, float h, Runnable action) {
         KeyButton button = new KeyButton(label, icon, x, y, w, h, false);
         button.clickAction = action;
         widgets.add(button);
+        return button;
+    }
+
+    private void refreshExitAvailability() {
+        boolean enabled = AppLoader.isShowHome();
+        if (exitButton.isEnable() && !enabled) exitButton.reset();
+        exitButton.setEnable(enabled);
     }
 
     private void onJoystickMove(int operation, float x, float y, float ignoredDegree) {
@@ -205,6 +232,7 @@ class EmuControls extends GPanel {
     }
 
     boolean pointerEvent(int id, int phase, int x, int y) {
+        refreshExitAvailability();
         Widget owner = captures.get(id);
         if (phase == Glfm.GLFMTouchPhaseBegan) {
             if (owner != null) owner.touchEvent(id, Glfm.GLFMTouchPhaseCancelled, x, y);
@@ -244,6 +272,7 @@ class EmuControls extends GPanel {
     @Override
     public boolean isInArea(float x, float y) {
         if (widgets == null) return false;
+        refreshExitAvailability();
         for (Widget widget : widgets.getWidgets()) {
             if (widget.isEnable() && widget.isInArea(x, y)) return true;
         }
@@ -252,6 +281,7 @@ class EmuControls extends GPanel {
 
     @Override
     public boolean paint(long vg) {
+        refreshExitAvailability();
         widgets.paint(vg);
         return true;
     }
@@ -273,12 +303,29 @@ class EmuControls extends GPanel {
                 }
             };
             if (icon != null) skin.setPreIcon(icon);
-            if (number) skin.setFontSize(14);
+            if (number) skin.setFontSize(Math.max(9, Math.min(14, h * .4f)));
+            if (controlSkin != null) {
+                skin.setBgColor(0x00000000);
+                skin.setColor(controlSkin.text);
+                skin.setPreiconColor(GToolkit.nvgRGBA(controlSkin.icon));
+                skin.setCornerRadius(controlSkin.radius);
+            }
         }
 
         @Override
         public boolean paint(long vg) {
             skin.setLocation(getX(), getY());
+            skin.setEnable(isEnable());
+            if (controlSkin != null) {
+                float x = getX(), y = getY();
+                float[] upper = GToolkit.nvgRGBA(pointer == NO_POINTER ? controlSkin.buttonTop : controlSkin.buttonBottom);
+                float[] lower = GToolkit.nvgRGBA(pointer == NO_POINTER ? controlSkin.buttonBottom : controlSkin.buttonTop);
+                byte[] gradient = nvgLinearGradient(vg, x, y, x, y + getH(), upper, lower);
+                nvgBeginPath(vg);
+                nvgRoundedRect(vg, x, y, getW(), getH(), controlSkin.radius);
+                nvgFillPaint(vg, gradient);
+                nvgFill(vg);
+            }
             return skin.paint(vg);
         }
 
@@ -303,13 +350,35 @@ class EmuControls extends GPanel {
             pointer = NO_POINTER;
             if (held && releaseAction != null) releaseAction.run();
         }
+
     }
 
     private class DirectionStick extends Joystick {
         private int pointer = Integer.MIN_VALUE;
+        private float cursorX, cursorY;
 
         DirectionStick(float x, float y, float size) {
             super("/res/controls/yellowball.png", "/res/controls/redball.png", x, y, size, size);
+        }
+
+        @Override
+        public boolean paint(long vg) {
+            if (controlSkin == null) return super.paint(vg);
+            float cx = getX() + getW() * .5f, cy = getY() + getH() * .5f;
+            float r = getW() * .325f;
+            nvgBeginPath(vg);
+            nvgCircle(vg, cx, cy, r);
+            nvgFillColor(vg, GToolkit.nvgRGBA(controlSkin.joystickOuter));
+            nvgFill(vg);
+            float dx = pointer == Integer.MIN_VALUE ? 0 : cursorX - cx;
+            float dy = pointer == Integer.MIN_VALUE ? 0 : cursorY - cy;
+            float dist = (float) Math.sqrt(dx * dx + dy * dy);
+            if (dist > r * .5f) { dx *= r * .5f / dist; dy *= r * .5f / dist; }
+            nvgBeginPath(vg);
+            nvgCircle(vg, cx + dx, cy + dy, r * .5f);
+            nvgFillColor(vg, GToolkit.nvgRGBA(controlSkin.joystickInner));
+            nvgFill(vg);
+            return true;
         }
 
         @Override
@@ -327,11 +396,13 @@ class EmuControls extends GPanel {
             if (phase == Glfm.GLFMTouchPhaseBegan) {
                 if (pointer != Integer.MIN_VALUE) return false;
                 pointer = id;
+                cursorX = x; cursorY = y;
                 return super.touchEvent(id, phase, x, y);
             }
             if (id != pointer) return false;
             if (phase == Glfm.GLFMTouchPhaseMoved) {
                 // Some callbacks send only touch-moved, others also send dragEvent.
+                cursorX = x; cursorY = y;
                 return super.dragEvent(id, 0, 0, x, y);
             }
             if (phase == Glfm.GLFMTouchPhaseEnded || phase == Glfm.GLFMTouchPhaseCancelled) {

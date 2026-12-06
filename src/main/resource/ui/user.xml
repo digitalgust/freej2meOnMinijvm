@@ -1,0 +1,60 @@
+<frame name="J2ME_USER_FRAME" title="{user_title}" closable="1" w="90%" h="90%">
+    <panel name="J2ME_USER_PANEL" w="100%" h="100%">
+        <script><![CDATA[
+        sub getClientId()
+            bundleid = getEnv("BUNDLEID")
+            if(equals(bundleid, "org.minijvm.activity"))
+                ret "minipack_android"
+            eif
+            if(equals(bundleid, "org.mini.minipack"))
+                ret "minipack_ios"
+            eif
+        ret getEnv("CLIENTID")
+
+        sub getQueryPara()
+            s = "appid=" + getEnv("APPID") + "&appzone=" + getEnv("APPZONE") + "&ver=" + getEnv("SVER") + "&cver=" + getEnv("CVER") + "&from=" + getEnv("FROM") + "&jar=" + getEnv("JAR") + "&lang=" + getEnv("LANG") + "&token=" + getEnv("TOKEN") + "&uuid=" + getEnv("UUID") + "&bundleid=" + getEnv("BUNDLEID") + "&clientid=" + getClientId()
+        ret s
+
+        sub getPolicy()
+            if(strlen(getEnv("PROFILE_URL")) > 0 & strlen(getEnv("ACCOUNT_BASE_URL")) > 0)
+                openProfile()
+                ret
+            eif
+            policyUrl = getEnv("POLICY_URL")
+            if(strlen(policyUrl) = 0)
+                setText("J2ME_USER_STATUS", j2meText("user_no_policy"))
+                ret
+            eif
+            setText("J2ME_USER_STATUS", j2meText("user_loading"))
+            httpPost(policyUrl, getQueryPara(), "J2ME_USER_PANEL.onPolicyRequestBack")
+        ret
+
+        sub onPolicyRequestBack(url, code, msg)
+            if(code <> 0)
+                setText("J2ME_USER_STATUS", j2meText("user_policy_failed") + msg)
+                ret
+            eif
+            lines = split(msg, "\n")
+            for(i = 0, i < arrlen(lines), i = i + 1)
+                line = lines[i]
+                pos = indexOf(line, "=")
+                if(pos > 0)
+                    setEnv(substr(line, 0, pos), trim(substr(line, pos + 1)))
+                eif
+            efor
+            if(strlen(getEnv("PROFILE_URL")) = 0 | strlen(getEnv("ACCOUNT_BASE_URL")) = 0)
+                setText("J2ME_USER_STATUS", j2meText("user_incomplete"))
+                ret
+            eif
+            openProfile()
+        ret
+
+        sub openProfile()
+            openPagePost(getEnv("PROFILE_URL"), getQueryPara(), "")
+        ret
+        ]]></script>
+        <label name="J2ME_USER_STATUS" w="100%" h="80" multiline="1">{user_opening}</label>
+        <br/>
+        <button name="J2ME_USER_RETRY" w="100%" h="35" onclick="getPolicy()">{retry}</button>
+    </panel>
+</frame>

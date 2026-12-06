@@ -4,6 +4,7 @@ import org.mini.apploader.GApplication;
 import org.mini.apploader.AppLoader;
 import org.mini.glfm.Glfm;
 import org.mini.gui.*;
+import org.mini.gui.style.GStyle;
 import org.mini.gui.callback.GCallBack;
 import org.mini.gui.callback.GDesktop;
 import org.mini.gui.event.GSizeChangeListener;
@@ -13,6 +14,9 @@ import org.mini.layout.XObject;
 import org.mini.layout.loader.XuiAppHolder;
 import org.mini.layout.loader.XuiLoader;
 import org.mini.layout.loader.XmlExtAssist;
+import org.mini.layout.guilib.HttpRequestReply;
+import org.mini.http.MiniHttpClient;
+import org.mini.json.JsonParser;
 import org.recompile.freej2me.FreeJ2ME;
 import org.recompile.mobile.Mobile;
 import org.recompile.mobile.MobilePlatform;
@@ -29,6 +33,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URLEncoder;
 import java.util.Properties;
 import java.util.ArrayList;
 import java.util.Map;
@@ -43,7 +48,11 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
     XuiLoader xuiLoader;
     private MdBrowser browser;
     private GFrame browserFrame;
+    private GFrame userFrame;
     private GFrame sharedMidletsFrame;
+    private int skinRequestSequence;
+    private GStyle defaultStyle;
+    private int uiLanguage = -1;
     private float browserScreenWidth, browserScreenHeight;
     private static final String BROWSER_HOME = "https://p.ysbit.cn/static/webj2me.html";
     static String[] midlets = {"pipes-game.jar"};
@@ -58,13 +67,12 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
 
     @Override
     public void onInit() {
-        regString("Import shared MIDlets", new String[]{"Import shared MIDlets", "导入共享游戏", "匯入共享遊戲"});
-        regString("Import", new String[]{"Import", "导入", "匯入"});
-        regString("Imported: ", new String[]{"Imported: ", "已导入：", "已匯入："});
-        regString("Import failed: ", new String[]{"Import failed: ", "导入失败：", "匯入失敗："});
-        regString("Shared MIDlet is no longer available: ", new String[]{"Shared MIDlet is no longer available: ", "共享文件已不可用：", "共享檔案已不可用："});
-        regString("Delete failed: ", new String[]{"Delete failed: ", "删除失败：", "刪除失敗："});
-        regString("Delete shared file?", new String[]{"Delete shared file?", "删除共享文件？", "刪除共享檔案？"});
+        defaultStyle = GToolkit.getStyle();
+        ControlSkin selectedSkin = ControlSkin.selected(this);
+        if (selectedSkin != null) GToolkit.setStyle(selectedSkin.style);
+        uiLanguage = J2meStrings.language();
+        GLanguage.setCurLang(uiLanguage);
+        MobilePlatform.setInputTextProvider(J2meStrings::text);
         Glfm.glfmSetSupportedInterfaceOrientation(GCallBack.getInstance().getDisplay(), Glfm.GLFMInterfaceOrientationPortrait);
         Glfm.glfmSetDisplayChrome(GCallBack.getInstance().getDisplay(), Glfm.GLFMUserInterfaceChromeFullscreen);
         gform = new EmuForm(this);
@@ -85,9 +93,13 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
                 gform.addButtons();
                 GObject frame = gform.getCurFrame();
                 if (frame != null && frame != browserFrame) {
-                    frame.setLocation((gform.getW() - frame.getW()) * .5f, 30);
+                    float top = "J2ME_APP_SELECT_FRAME".equals(frame.getName())
+                            ? gform.appSelectTop(frame.getH()) : 30;
+                    frame.setLocation((gform.getW() - frame.getW()) * .5f, top);
                 }
                 resizeBrowser(gform.getW(), gform.getH());
+                resizeUserPage();
+                resizeSkinSettings();
             }
         });
         gform.addChildrenListener(gform);
@@ -104,6 +116,7 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
             return;
         }
         MdConfig config = MdConfig.fromApplication(this);
+        config.setThreeLanguageFallback(true);
         config.setDownloadDirectory(new File(getMidlletHome()));
         if (config.getApiKey().length() == 0) {
             File keyFile = new File(getSaveRoot(), "webclaw.key");
@@ -172,7 +185,8 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
             }
         });
         GToolkit.showFrame(browserFrame);
-        browser.open(BROWSER_HOME);
+        String home = getJarConfig("webclaw.home");
+        browser.open(home == null || home.trim().isEmpty() ? BROWSER_HOME : home.trim());
     }
 
     private void resizeBrowser(float screenWidth, float screenHeight) {
@@ -236,17 +250,21 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
         try {
             XEventHandler eventHandler = new XEventHandler();
             xuiLoader = new XuiLoader(this, eventHandler, new J2meScriptLib());
+            xuiLoader.putSetting("appid", "minipack");
+            xuiLoader.putSetting("appzone", "0");
+            xuiLoader.putSetting("lang", J2meStrings.languageCode());
             XmlExtAssist assist = xuiLoader.getXmlExtAssist();
             // doAction 的守卫要求 actionListener 非 null 才执行 onClinkScript，
             // XML onclick 组件经 XObject 创建时会挂 assist.getEventHandler()，
             // 必须提供非 null 的默认 handler，否则所有 onclick 都不触发
             assist.setEventHandler(eventHandler);
             String xmlStr = GToolkit.readFileFromJarAsString("/ui/appselect.xml", "utf-8");
-            XObject xobj = XContainer.parseXml(xmlStr, assist);
+            XObject xobj = XContainer.parseXml(J2meStrings.xml(xmlStr), assist);
             if (xobj instanceof XContainer) {
                 ((XContainer) xobj).build((int) gform.getW(), (int) gform.getH(), null);
             }
-            GToolkit.showFrame(xobj.getGui(),(gform.getW()-xobj.getGui().getW())/2,10);
+            GObject frame = xobj.getGui();
+            GToolkit.showFrame(frame, (gform.getW() - frame.getW()) * .5f, gform.appSelectTop(frame.getH()));
             // oninit 在 build 过程中触发，此时 frame 尚未挂到 form，
             // GuiScriptLib 的 setText/setEnable 等找不到组件，挂上后补一次首屏填充
             refreshAppSelect();
@@ -254,6 +272,159 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
             e.printStackTrace();
             openFileChooser();
         }
+    }
+
+    /** 账号页面使用 XMLUI 浏览器，和 Markdown 浏览器分别维护页面状态。 */
+    void openUserPage() {
+        if (xuiLoader != null) xuiLoader.putSetting("lang", J2meStrings.languageCode());
+        if (userFrame != null && userFrame.getParent() != null) {
+            resizeUserPage();
+            GToolkit.showFrame(userFrame, userFrame.getLocationLeft(), userFrame.getLocationTop());
+            return;
+        }
+        if (xuiLoader == null) {
+            GForm.addMessage(J2meStrings.text("user_init_failed"));
+            return;
+        }
+        try {
+            String xml = GToolkit.readFileFromJarAsString("/ui/user.xml", "utf-8");
+            XObject root = XContainer.parseXml(J2meStrings.xml(xml), xuiLoader.getXmlExtAssist());
+            if (!(root instanceof XContainer)) throw new IllegalStateException("Invalid user page");
+            ((XContainer) root).build((int) gform.getW(), (int) gform.getH(), xuiLoader.getEventHandler());
+            userFrame = (GFrame) root.getGui();
+            resizeUserPage();
+            GToolkit.showFrame(userFrame, userFrame.getLocationLeft(), userFrame.getLocationTop());
+            GObject panel = GToolkit.getComponent(gform, "J2ME_USER_PANEL");
+            if (panel != null && panel.getInterpreter() != null) {
+                panel.getInterpreter().callSub("getPolicy()");
+            }
+            gform.flushNow();
+        } catch (Exception e) {
+            e.printStackTrace();
+            GForm.addMessage(J2meStrings.text("user_load_failed"));
+        }
+    }
+
+    private void resizeUserPage() {
+        if (userFrame == null || gform.getW() <= 0 || gform.getH() <= 0) return;
+        float width = gform.getW() * .9f;
+        float height = gform.getH() * .9f;
+        if (userFrame.getW() != width || userFrame.getH() != height) userFrame.setSize(width, height);
+        userFrame.setLocation((gform.getW() - width) * .5f, (gform.getH() - height) * .5f);
+    }
+
+    void openSkinSettings() {
+        GObject existing = GToolkit.getComponent(gform, "J2ME_SKIN_FRAME");
+        if (existing != null) {
+            resizeSkinSettings();
+            GToolkit.showFrame(existing, existing.getLocationLeft(), existing.getLocationTop());
+            return;
+        }
+        if (xuiLoader == null) {
+            GForm.addMessage(J2meStrings.text("skin_init_failed"));
+            return;
+        }
+        try {
+            String xml = GToolkit.readFileFromJarAsString("/ui/skins.xml", "utf-8");
+            XObject root = XContainer.parseXml(J2meStrings.xml(xml), xuiLoader.getXmlExtAssist());
+            if (!(root instanceof XContainer)) throw new IllegalStateException("Invalid skin settings");
+            ((XContainer) root).build((int) gform.getW(), (int) gform.getH(), xuiLoader.getEventHandler());
+            GToolkit.showFrame(root.getGui());
+        } catch (Exception e) {
+            e.printStackTrace();
+            GForm.addMessage(J2meStrings.text("skin_load_failed"));
+        }
+    }
+
+    private void resizeSkinSettings() {
+        if (gform == null || gform.getW() <= 0 || gform.getH() <= 0) return;
+        GObject frame = GToolkit.getComponent(gform, "J2ME_SKIN_FRAME");
+        if (frame == null) return;
+        if (frame.getLayout() instanceof XContainer) {
+            ((XContainer) frame.getLayout()).reSize((int) gform.getW(), (int) gform.getH());
+        }
+        frame.setLocation((gform.getW() - frame.getW()) * .5f, (gform.getH() - frame.getH()) * .5f);
+    }
+
+    void useDefaultControlSkin() {
+        skinRequestSequence++;
+        setProperty(ControlSkin.SELECTION_KEY, "");
+        GToolkit.setStyle(defaultStyle);
+        gform.addButtons();
+        GForm.addMessage(J2meStrings.text("skin_default_active"));
+    }
+
+    void useControlSkin(final String skinId) {
+        // Selecting any skin invalidates an earlier in-flight purchase check.
+        final int request = ++skinRequestSequence;
+        final ControlSkin skin = ControlSkin.load(skinId);
+        if (skin == null) {
+            GForm.addMessage(J2meStrings.text("skin_resource_missing"));
+            return;
+        }
+        final String token = getProperty("token");
+        final String owner = getProperty("unino");
+        if (token.length() == 0 || owner.length() == 0) {
+            GForm.addMessage(J2meStrings.text("skin_login_first"));
+            return;
+        }
+        if (owner.equals(getProperty(ControlSkin.ownerKey(skinId)))) {
+            applyControlSkin(skinId, owner, skin);
+            return;
+        }
+        String base = getProperty("account_base_url");
+        if (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+        int slash = base.lastIndexOf('/');
+        if (slash <= base.indexOf("://") + 2) {
+            GForm.addMessage(J2meStrings.text("skin_service_not_ready"));
+            return;
+        }
+        final String url = base.substring(0, slash) + "/consume/itembuyhis";
+        try {
+            String post = "appid=minipack&appzone=0&productid=" + URLEncoder.encode(skin.productId, "UTF-8")
+                    + "&token=" + URLEncoder.encode(token, "UTF-8");
+            MiniHttpClient client = new MiniHttpClient(url, null, new MiniHttpClient.DownloadCompletedHandle() {
+                @Override
+                public void onCompleted(MiniHttpClient ignored, String requestUrl, byte[] data) {
+                    boolean purchased = false;
+                    boolean validResponse = false;
+                    if (data != null) {
+                        try {
+                            HttpRequestReply reply = new JsonParser<HttpRequestReply>()
+                                    .deserial(new String(data, "UTF-8"), HttpRequestReply.class);
+                            if (reply != null && reply.getCode() == 0) {
+                                purchased = Integer.parseInt(reply.getReply().trim()) > 0;
+                                validResponse = true;
+                            }
+                        } catch (Exception ignoredError) { }
+                    }
+                    final boolean hasPurchase = purchased, responseOk = validResponse;
+                    GDesktop.addCmd(() -> {
+                        if (getState() != AppState.STATE_RUNNING || request != skinRequestSequence || !token.equals(getProperty("token"))
+                                || !owner.equals(getProperty("unino"))
+                                || GToolkit.getComponent(gform, "J2ME_SKIN_FRAME") == null) return;
+                        if (hasPurchase) applyControlSkin(skinId, owner, skin);
+                        else if (responseOk) GForm.addMessage(J2meStrings.text("skin_not_purchased"));
+                        else GForm.addMessage(J2meStrings.text("skin_verify_failed"));
+                    });
+                    GForm.flush();
+                }
+            });
+            client.setPostData(post);
+            client.setHeader("Content-Type", "application/x-www-form-urlencoded");
+            client.start();
+            GForm.addMessage(J2meStrings.text("skin_checking"));
+        } catch (Exception e) {
+            GForm.addMessage(J2meStrings.text("skin_retry"));
+        }
+    }
+
+    private void applyControlSkin(String skinId, String owner, ControlSkin skin) {
+        setProperty(ControlSkin.ownerKey(skinId), owner);
+        setProperty(ControlSkin.SELECTION_KEY, skinId);
+        GToolkit.setStyle(skin.style);
+        gform.addButtons();
+        GForm.addMessage(J2meStrings.text("skin_active") + J2meStrings.text(skin.nameKey));
     }
 
     void refreshAppSelect() {
@@ -300,6 +471,11 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
         }
     }
 
+    void checkSharedMidlets() {
+        GDesktop.addCmd(() -> showSharedMidlets());
+        GForm.flush();
+    }
+
     private void showSharedMidlets() {
         if (gform == null || (sharedMidletsFrame != null && sharedMidletsFrame.getParent() != null)) return;
         File[] files = new File(AppLoader.getShareDirPath()).listFiles();
@@ -309,39 +485,39 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
         if (midlets.isEmpty()) return;
         float width = GCallBack.getInstance().getDeviceWidth() * .8f;
         float height = GCallBack.getInstance().getDeviceHeight() * .6f;
-        final GFrame frame = new GFrame(gform, getString("Import shared MIDlets"), 0, 0, width, height);
+        final GFrame frame = new GFrame(gform, J2meStrings.text("shared_title"), 0, 0, width, height);
         sharedMidletsFrame = frame;
         for (int i = 0; i < midlets.size(); i++) {
             final File source = midlets.get(i);
             float y = i * 50f;
             GLabel label = new GLabel(gform, source.getName(), 8, y + 8, width - 150, 36);
             frame.add(label);
-            GButton importButton = new GButton(gform, getString("Import"), width - 140, y + 7, 65, 35);
+            GButton importButton = new GButton(gform, J2meStrings.text("import"), width - 140, y + 7, 65, 35);
             importButton.setActionListener(button -> {
                 if (!isSharedMidlet(source)) {
-                    GForm.addMessage(getString("Shared MIDlet is no longer available: ") + source.getName());
+                    GForm.addMessage(J2meStrings.text("shared_missing") + source.getName());
                     return;
                 }
                 try {
                     File target = importSharedMidlet(source, new File(getMidlletHome()));
                     refreshAppSelect();
-                    GForm.addMessage(getString("Imported: ") + target.getName());
+                    GForm.addMessage(J2meStrings.text("imported") + target.getName());
                 } catch (IOException e) {
-                    GForm.addMessage(getString("Import failed: ") + source.getName());
+                    GForm.addMessage(J2meStrings.text("import_failed") + source.getName());
                     e.printStackTrace();
                 }
             });
             frame.add(importButton);
-            GButton delete = new GButton(gform, getString("Delete"), width - 70, y + 7, 60, 35);
+            GButton delete = new GButton(gform, J2meStrings.text("delete"), width - 70, y + 7, 60, 35);
             delete.setActionListener(button -> {
-                GFrame confirm = GToolkit.getConfirmFrame(gform, getString("Import shared MIDlets"), getString("Delete shared file?") + " " + source.getName(),
-                        getString("Delete"), obj -> {
+                GFrame confirm = GToolkit.getConfirmFrame(gform, J2meStrings.text("shared_title"), J2meStrings.text("delete_shared_confirm") + " " + source.getName(),
+                        J2meStrings.text("delete"), obj -> {
                             obj.getFrame().close();
-                            if (!source.delete()) GForm.addMessage(getString("Delete failed: ") + source.getName());
+                            if (!source.delete()) GForm.addMessage(J2meStrings.text("delete_failed") + source.getName());
                             frame.close();
                             sharedMidletsFrame = null;
                             showSharedMidlets();
-                        }, getString("Cancel"), null);
+                        }, J2meStrings.text("cancel"), null);
                 GToolkit.showFrame(confirm);
             });
             frame.add(delete);
@@ -351,7 +527,7 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
 
     public void openFileChooser() {
 
-        GFrame chooser = GToolkit.getFileChooser(gform, "J2ME JAR SELECT", getMidlletHome(),
+        GFrame chooser = GToolkit.getFileChooser(gform, J2meStrings.text("choose_jar"), getMidlletHome(),
                 new FileFilter() {
                     @Override
                     public boolean accept(File file) {
@@ -375,6 +551,7 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
 
     @Override
     public void onClose() {
+        MobilePlatform.setInputTextProvider(null);
         FreeJ2ME.shutdownAllInstances();
         MidiSystem.shutdownAll();
         if (browser != null) browser.close();
@@ -383,7 +560,23 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
 
     @Override
     public void onResume() {
-        GDesktop.addCmd(() -> showSharedMidlets());
+        int language = J2meStrings.language();
+        boolean languageChanged = uiLanguage != -1 && uiLanguage != language;
+        uiLanguage = language;
+        GLanguage.setCurLang(language);
+        if (xuiLoader != null) xuiLoader.putSetting("lang", J2meStrings.languageCode());
+        GDesktop.addCmd(() -> {
+            if (languageChanged && gform != null) {
+                GObject selector = GToolkit.getComponent(gform, "J2ME_APP_SELECT_FRAME");
+                GObject skin = GToolkit.getComponent(gform, "J2ME_SKIN_FRAME");
+                if (skin instanceof GFrame) ((GFrame) skin).close();
+                if (userFrame != null) { userFrame.close(); userFrame = null; }
+                if (sharedMidletsFrame != null) { sharedMidletsFrame.close(); sharedMidletsFrame = null; }
+                if (selector instanceof GFrame) { ((GFrame) selector).close(); openAppSelectFrame(); }
+                if (browser != null) browser.refreshLanguageOnOpen();
+            }
+            showSharedMidlets();
+        });
         GForm.flush();
     }
 
@@ -405,7 +598,7 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
 
     @Override
     public GContainer getWebView() {
-        return browser == null ? null : browser.getWebView();
+        return userFrame == null ? null : userFrame.getView();
     }
 }
 

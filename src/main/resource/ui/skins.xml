@@ -1,0 +1,32 @@
+<frame name="J2ME_SKIN_FRAME" title="{skin_title}" closable="1" w="300" h="350">
+    <viewport name="J2ME_SKIN_PANEL" w="100%" h="100%">
+        <script><![CDATA[
+        sub useDefault()
+            useDefaultControlSkin()
+        ret
+        sub useRetro()
+            useControlSkin("retro-metal")
+        ret
+        sub useAmber()
+            useControlSkin("amber-classic")
+        ret
+        sub useJade()
+            useControlSkin("jade-arcade")
+        ret
+        sub openAccount()
+            openSkinAccount()
+        ret
+        ]]></script>
+        <label w="100%" h="38" multiline="1">{skin_intro}</label>
+        <br/>
+        <button name="J2ME_SKIN_DEFAULT" w="100%" h="32" onclick="useDefault()">{skin_default_button}</button>
+        <br/>
+        <button name="J2ME_SKIN_RETRO" w="100%" h="32" onclick="useRetro()">{skin_name_retro}</button>
+        <br/>
+        <button name="J2ME_SKIN_AMBER" w="100%" h="32" onclick="useAmber()">{skin_name_amber}</button>
+        <br/>
+        <button name="J2ME_SKIN_JADE" w="100%" h="32" onclick="useJade()">{skin_name_jade}</button>
+        <br/>
+        <button name="J2ME_SKIN_ACCOUNT" w="100%" h="32" onclick="openAccount()">{skin_account_button}</button>
+    </viewport>
+</frame>

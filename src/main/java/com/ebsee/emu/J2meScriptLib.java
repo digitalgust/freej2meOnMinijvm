@@ -58,6 +58,24 @@ public class J2meScriptLib extends Lib {
         methodNames.put("addListItem".toLowerCase(), this::addListItem);//
         methodNames.put("clearList".toLowerCase(), this::clearList);//
         methodNames.put("confirmDeleteMidlet".toLowerCase(), this::confirmDeleteMidlet);
+        methodNames.put("checkSharedMidlets".toLowerCase(), para -> {
+            J2meEmu.getInstance().checkSharedMidlets();
+            return null;
+        });
+        methodNames.put("j2meText".toLowerCase(), para ->
+                Interpreter.getCachedStr(J2meStrings.text(Interpreter.popBackStr(para))));
+        methodNames.put("useDefaultControlSkin".toLowerCase(), para -> {
+            J2meEmu.getInstance().useDefaultControlSkin();
+            return null;
+        });
+        methodNames.put("useControlSkin".toLowerCase(), para -> {
+            J2meEmu.getInstance().useControlSkin(Interpreter.popBackStr(para));
+            return null;
+        });
+        methodNames.put("openSkinAccount".toLowerCase(), para -> {
+            J2meEmu.getInstance().openUserPage();
+            return null;
+        });
     }
 
     // -------------------------------------------------------------------------
@@ -173,47 +191,56 @@ public class J2meScriptLib extends Lib {
         MidletInfo selected = midlets.get(index);
         J2meEmu app = J2meEmu.getInstance();
         try {
-            File jar = selected.jarFile.getCanonicalFile();
-            File home = new File(app.getMidlletHome()).getCanonicalFile();
-            if (!selected.jarFile.getAbsoluteFile().equals(jar)
-                    || !home.equals(jar.getParentFile()) || !jar.isFile()) {
-                throw new java.io.IOException("应用文件已改变，请刷新列表后重试。");
-            }
+            File home = new File(app.getMidlletHome());
+            File jar = checkedMidletFile(selected.jarFile, home);
             // Match RecordStore's dataPath + "./rms/" path construction exactly.
             File rmsRoot = new File(app.getRmsRoot() + "./rms").getCanonicalFile();
             File rms = new File(rmsRoot, jar.getName() + "_" + selected.rmsSuiteName);
             if (!rmsRoot.equals(rms.getCanonicalFile().getParentFile())) {
-                throw new java.io.IOException("RMS 路径超出应用目录，已停止删除。");
+                throw new java.io.IOException(J2meStrings.text("rms_outside"));
             }
             long size = jar.length();
             long modified = jar.lastModified();
-            String message = "确定删除 " + selected.appName + "/" + jar.getName()
-                    + "？\n将同时删除全部 RMS 存档，无法恢复。\nRMS：" + rms.getName();
-            GFrame confirm = GToolkit.getConfirmFrame(app.getForm(), "删除应用", message,
-                    "删除", button -> {
+            String message = J2meStrings.text("delete_confirm_start") + selected.appName + "/" + jar.getName()
+                    + J2meStrings.text("delete_confirm_end") + rms.getName();
+            GFrame confirm = GToolkit.getConfirmFrame(app.getForm(), J2meStrings.text("delete_title"), message,
+                    J2meStrings.text("delete"), button -> {
                         button.getFrame().close();
                         try {
                             if (isMidletRunning(app, jar.getName())) {
-                                throw new java.io.IOException("请先关闭这个应用的模拟器窗口，再删除。");
+                                throw new java.io.IOException(J2meStrings.text("close_app_first"));
                             }
-                            if (!jar.isFile() || jar.length() != size || jar.lastModified() != modified) {
-                                throw new java.io.IOException("应用文件已改变，请刷新列表后重试。");
+                            if (!checkedMidletFile(selected.jarFile, home).equals(jar)
+                                    || jar.length() != size || jar.lastModified() != modified) {
+                                throw new java.io.IOException(J2meStrings.text("file_changed"));
                             }
                             // Mark bundled apps so startup cannot recreate a deleted JAR.
                             app.setProperty("midlet.deleted." + jar.getName(), "true");
                             deleteRmsTree(rms, rmsRoot);
-                            if (!jar.delete()) throw new java.io.IOException("无法删除 JAR 文件。");
+                            if (!jar.delete()) throw new java.io.IOException(J2meStrings.text("delete_jar_failed"));
                         } catch (Exception e) {
-                            showDeleteError(app, e.getMessage() + "\n删除可能尚未完成，请检查后重试。");
+                            showDeleteError(app, e.getMessage() + J2meStrings.text("delete_incomplete_suffix"));
                         } finally {
                             app.refreshAppSelect();
                         }
-                    }, "取消", button -> button.getFrame().close());
+                    }, J2meStrings.text("cancel"), button -> button.getFrame().close());
             GToolkit.showFrame(confirm);
         } catch (Exception e) {
             showDeleteError(app, e.getMessage());
         }
         return null;
+    }
+
+    static File checkedMidletFile(File selected, File home) throws java.io.IOException {
+        File canonicalHome = home.getCanonicalFile();
+        File canonicalJar = selected.getCanonicalFile();
+        // Resolve links in the home directory (e.g. iOS /var -> /private/var),
+        // but do not follow a link in place of the selected JAR itself.
+        File expectedJar = new File(canonicalHome, selected.getName()).getAbsoluteFile();
+        if (!canonicalJar.equals(expectedJar) || !canonicalJar.isFile()) {
+            throw new java.io.IOException(J2meStrings.text("file_changed"));
+        }
+        return canonicalJar;
     }
 
     private static boolean isMidletRunning(J2meEmu app, String jarName) {
@@ -226,22 +253,22 @@ public class J2meScriptLib extends Lib {
     }
 
     private static void showDeleteError(J2meEmu app, String message) {
-        GToolkit.showFrame(GToolkit.getMsgFrame(app.getForm(), "删除未完成", message));
+        GToolkit.showFrame(GToolkit.getMsgFrame(app.getForm(), J2meStrings.text("delete_incomplete"), message));
     }
 
     static void deleteRmsTree(File file, File parent) throws java.io.IOException {
         // Check each node before recursing; a symbolic link must not escape the selected tree.
         File canonical = file.getCanonicalFile();
         if (!file.getAbsoluteFile().equals(canonical) || !parent.equals(canonical.getParentFile())) {
-            throw new java.io.IOException("RMS 路径包含外部链接，已停止删除。");
+            throw new java.io.IOException(J2meStrings.text("rms_link"));
         }
         if (!file.exists()) return;
         if (file.isDirectory()) {
             File[] children = file.listFiles();
-            if (children == null) throw new java.io.IOException("无法读取 RMS 目录。");
+            if (children == null) throw new java.io.IOException(J2meStrings.text("rms_unreadable"));
             for (File child : children) deleteRmsTree(child, canonical);
         }
-        if (!file.delete()) throw new java.io.IOException("无法删除 RMS：" + file.getName());
+        if (!file.delete()) throw new java.io.IOException(J2meStrings.text("rms_delete_failed") + file.getName());
     }
 
     /**
