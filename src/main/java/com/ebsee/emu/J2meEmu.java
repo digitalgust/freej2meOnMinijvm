@@ -546,6 +546,9 @@ public class J2meEmu extends GApplication implements XuiAppHolder {
                 gobj -> {
                     //closeApp();
                 });
+        chooser.setStateChangeListener(frame -> {
+            if (frame.isDestroyed()) refreshAppSelect();
+        });
         GToolkit.showFrame(chooser);
     }
 
